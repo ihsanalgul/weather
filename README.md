@@ -1,35 +1,69 @@
-# Weatherstack Open Service
+# Weather Service
 
-Weather Stack API provide free information about weather.
+[![CI](https://github.com/ihsanalgul/weather/actions/workflows/ci.yml/badge.svg)](https://github.com/ihsanalgul/weather/actions/workflows/ci.yml)
 
-You can create your free account using this link. [Link: weatherstack.com](https://weatherstack.com)
+A Spring Boot REST service that returns the current weather for a city. It wraps the [Weatherstack](https://weatherstack.com) API and adds validation, rate limiting, caching and monitoring, and runs as three container replicas with Docker Compose.
 
-This service provides current weather report for last 30 minutes based on city names.
+## What it does
 
-Limit request amount(free subscription indicates 250 requests/month) by using IP of client and rate limiting feature of [resilience4J](https://resilience4j.readme.io/docs).
+- `GET /v1/api/weather/{city}` returns the current weather report for a city.
+- Reports are stored in a database. A stored report younger than 30 minutes is served from the database; an older or missing one is fetched again from Weatherstack.
+- Responses are cached in memory with Spring's caching abstraction.
+- Requests are limited with [Resilience4j](https://resilience4j.readme.io/docs): 10 requests per minute (see `application.yml`). Above that the API answers `429`.
+- Input is validated (blank and numeric city names are rejected) and errors are mapped to clear HTTP responses.
+- The API is documented with OpenAPI. Swagger UI: `/swagger-ui/index.html`.
 
-For fast response from in-memory caching is supplied by [Spring Caching Mechanism](https://spring.io/guides/gs/caching/).
+## Architecture
 
-Dockerized/containerized by the help [Docker](http://docker.com) and deployed as 3 replicas by using Docker-compose.
+```
+client -> Spring Boot API (3 replicas, ports 9997-9999)
+              |-- Resilience4j rate limiter
+              |-- Spring cache -> H2 database (reports < 30 min old)
+              `-- Weatherstack API (when data is missing or stale)
 
-[OpenApi](https://github.com/OAI/OpenAPI-Specification/blob/3.0.1/versions/3.0.1.md) - Swagger UI is used for documentation.
+Prometheus (9090) scrapes /actuator/prometheus on each replica -> Grafana (3000)
+```
 
-## Some used technologies in this project:
+## Run it locally
 
-### Language and framework
-- Java 19
-- Kotlin
-- Spring Boot 3.0
-- Spring Data JPA
-- Maven
+You need Docker and a free [Weatherstack](https://weatherstack.com) API key.
 
-### ORM and DB
-- Hibernate
-- H2 In Memory Database
+```bash
+cp .env.example .env        # then put your own key in .env
+docker compose up --build
+```
 
-### Virtualization
-- Docker & Docker Compose
+| What | Where |
+| --- | --- |
+| API (3 replicas) | http://localhost:9997, :9998, :9999 |
+| Example request | `curl http://localhost:9997/v1/api/weather/Rotterdam` |
+| Swagger UI | http://localhost:9997/swagger-ui/index.html |
+| Prometheus | http://localhost:9090 |
+| Grafana | http://localhost:3000 (default login `admin` / `admin`; change it outside local use) |
 
-### Monitoring
-- Prometheus
-- Grafana
+The free Weatherstack plan allows 250 requests per month and only supports HTTP.
+
+## Configuration
+
+Secrets are read from environment variables or a local `.env` file. `.env` is git-ignored; `.env.example` shows the variables.
+
+| Variable | Meaning |
+| --- | --- |
+| `API_URL` | Weatherstack endpoint |
+| `API_KEY` | Your Weatherstack access key |
+
+## Build and test
+
+```bash
+./mvnw verify
+```
+
+GitHub Actions runs the same command on every push and pull request.
+
+## Tech stack
+
+- Java 17 (container image: OpenJDK 19), Spring Boot 3.0, Spring Web, Spring Data JPA, Hibernate, H2
+- Resilience4j (rate limiting), Spring Cache
+- springdoc OpenAPI / Swagger UI
+- Micrometer, Prometheus, Grafana
+- Maven, Docker, Docker Compose, GitHub Actions
